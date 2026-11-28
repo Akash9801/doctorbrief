@@ -56,11 +56,11 @@ _SYMPTOM_CATALOG: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bhigh\s+fever\b|\bhigh[- ]grade\s+fever\b", re.IGNORECASE), "High fever"),
     (re.compile(r"\bfever\b|\bpyrexia\b", re.IGNORECASE), "Fever"),
     (re.compile(r"\bsore\s+throat\b|\bthroat\s+pain\b", re.IGNORECASE), "Sore throat"),
-    (re.compile(r"\bheadache\b|\bhead\s+ache\b", re.IGNORECASE), "Headache"),
+    (re.compile(r"\bheadaches?\b|\bhead\s+aches?\b|\bhead\s+(?:has\s+been\s+|is\s+)?hurting\b", re.IGNORECASE), "Headache"),
     (re.compile(r"\bchest\s+pain\b|\bchest\s+tightness\b", re.IGNORECASE), "Chest pain"),
     (
         re.compile(
-            r"\bshortness\s+of\s+breath\b|\bbreathing\s+trouble\b|\bdifficulty\s+breathing\b|\bdyspnea\b|\bbreathlessness\b",
+            r"\bshortness\s+of\s+breath\b|\bbreathing\s+(?:trouble|difficulty)\b|\bdifficulty\s+breathing\b|\bdyspnea\b|\bbreathlessness\b",
             re.IGNORECASE,
         ),
         "Shortness of breath",
@@ -75,7 +75,7 @@ _SYMPTOM_CATALOG: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\babdominal\s+pain\b|\bstomach\s+(?:pain|ache)\b", re.IGNORECASE), "Abdominal pain"),
     (re.compile(r"\bback\s+pain\b", re.IGNORECASE), "Back pain"),
     (re.compile(r"\bjoint\s+pain\b|\barthralgia\b", re.IGNORECASE), "Joint pain"),
-    (re.compile(r"\bbody\s+ache\b|\bbody\s+aches\b|\bmyalgia\b", re.IGNORECASE), "Body aches"),
+    (re.compile(r"\bbody\s+(?:aches?|pains?)\b|\bmyalgia\b", re.IGNORECASE), "Body pain / aches"),
     (re.compile(r"\brunny\s+nose\b|\brhinorrhea\b", re.IGNORECASE), "Runny nose"),
     (re.compile(r"\bnasal\s+congestion\b|\bstuffy\s+nose\b|\bblocked\s+nose\b", re.IGNORECASE), "Nasal congestion"),
     (re.compile(r"\bchills\b|\brigors\b", re.IGNORECASE), "Chills"),
@@ -93,7 +93,7 @@ _DURATION_RE = re.compile(
     r"(?:\b(?:for|since|over)\s+(?:the\s+)?(?:past|last)?\s*"
     r"(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a\s+few|several)\s+"
     r"(?:hours?|hrs?|days?|weeks?|months?|years?))|"
-    r"\bsince\s+(?:yesterday|last\s+night|this\s+morning|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
+    r"\b(?:since|started)\s+(?:yesterday|last\s+night|this\s+morning|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
     re.IGNORECASE,
 )
 
@@ -175,6 +175,7 @@ _PLAN_CUE_RE = re.compile(
 
 _FOLLOW_UP_CUE_RE = re.compile(
     r"\b(?:follow[- ]?up|review\s+in|return\s+in|come\s+back|revisit|"
+    r"seek\s+(?:urgent|immediate|emergency)\s+care|go\s+to\s+(?:the\s+)?(?:er|emergency)|"
     r"if\s+(?:fever|symptoms?)\s+(?:persists?|worsens?|does\s+not\s+improve))\b",
     re.IGNORECASE,
 )
@@ -298,13 +299,12 @@ def _extract_vitals(sentence: str, vitals: dict[str, str], evidence: dict[str, s
         _record_evidence(evidence, "vitals", sentence)
 
     bp_match = re.search(
-        r"\b(?:bp|blood\s+pressure)\s*(?:is|of|:|=)?\s*(\d{2,3}\s*/\s*\d{2,3})(?:\s*(mmhg))?\b",
+        r"\b(?:bp|blood\s+pressure)\s*(?:is|of|:|=)?\s*(\d{2,3})\s*(?:/|over)\s*(\d{2,3})(?:\s*(mmhg))?\b",
         sentence,
         re.IGNORECASE,
     )
     if bp_match:
-        bp_val = re.sub(r"\s+", "", bp_match.group(1))
-        vitals["BP"] = f"{bp_val} mmHg"
+        vitals["BP"] = f"{bp_match.group(1)}/{bp_match.group(2)} mmHg"
         _record_evidence(evidence, "vitals", sentence)
 
     hr_match = re.search(
@@ -345,26 +345,41 @@ def _extract_vitals(sentence: str, vitals: dict[str, str], evidence: dict[str, s
         _record_evidence(evidence, "vitals", sentence)
 
 
-def _extract_allergies(sentence: str, allergies: list[str], evidence: dict[str, str], speaker: Speaker) -> None:
+def _extract_allergies(
+    sentence: str,
+    allergies: list[str],
+    evidence: dict[str, str],
+    speaker: Speaker,
+) -> tuple[bool, bool]:
+    """Extract allergy status and return (asked_about_allergies, explicit_uncertain_answer)."""
     lower = sentence.lower()
     if "allerg" not in lower and "nkda" not in lower:
-        return
-    # Skip pure doctor questions like "Any known drug allergies?"
-    if sentence.strip().endswith("?") and speaker == "doctor":
-        return
+        return False, False
 
-    if re.search(r"\b(?:no\s+known(?:\s+drug)?\s+allergies|no\s+drug\s+allergies|no\s+allergies|nkda|denies\s+allergies)\b", lower):
+    if sentence.strip().endswith("?") and speaker == "doctor":
+        return True, False
+
+    if re.search(
+        r"\b(?:no\s+known(?:\s+drug)?\s+allergies|no\s+drug\s+allergies|no\s+allerg(?:y|ies)|"
+        r"nkda|denies\s+(?:any\s+)?(?:known\s+)?(?:drug\s+)?allergies|"
+        r"not\s+allergic\s+to\s+any|without\s+(?:any\s+)?(?:known\s+)?allergies)\b",
+        lower,
+    ):
         suffix = " (patient stated)" if speaker == "patient" else ""
         _append_unique(allergies, f"No known allergies{suffix}")
         _record_evidence(evidence, "allergies", sentence)
-        return
+        return True, False
+
+    if re.search(r"\b(?:not\s+sure|unsure|don'?t\s+know|uncertain|maybe)\b", lower):
+        _record_evidence(evidence, "allergies", sentence)
+        return True, True
 
     match = re.search(r"\ballergic\s+to\s+([^.;,]+)", sentence, re.IGNORECASE)
     if match:
         allergen = match.group(1).strip()
         _append_unique(allergies, f"Allergic to {allergen}")
         _record_evidence(evidence, "allergies", sentence)
-        return
+        return True, False
 
     match = re.search(r"\ballerg(?:y|ies)\s*(?::|to|include)?\s*([^.;]+)", sentence, re.IGNORECASE)
     if match and not sentence.strip().endswith("?"):
@@ -372,6 +387,9 @@ def _extract_allergies(sentence: str, allergies: list[str], evidence: dict[str, 
         if detail and len(detail) > 2:
             _append_unique(allergies, detail)
             _record_evidence(evidence, "allergies", sentence)
+            return True, False
+
+    return True, False
 
 
 def _extract_symptoms_and_negatives(
@@ -470,7 +488,7 @@ def _extract_clinical_sections(
         # Split if "Assessment: ... Plan: ..." are in the same sentence
         assess_segment = re.split(r"\bplan\s*:", text, maxsplit=1, flags=re.IGNORECASE)[0]
         cleaned = re.sub(
-            r"^(?:assessment|impression|working\s+diagnosis|diagnosis)\s*(?:is|:)?\s*",
+            r"^(?:my\s+)?(?:assessment|impression|working\s+diagnosis|diagnosis)\s*(?:is|:)?\s*(?:a\s+|an\s+)?",
             "",
             assess_segment,
             flags=re.IGNORECASE,
@@ -521,20 +539,36 @@ def _compute_missing_and_ambiguities(
     payload: ClinicalExtractionPayload,
     has_explicit_speakers: bool,
     uncertain_segments: list[Segment],
+    allergies_asked: bool = False,
+    allergies_unconfirmed: bool = False,
 ) -> list[str]:
     missing: list[str] = []
-    checks = [
-        (not payload.chief_complaint and not payload.symptoms, "Chief complaint or symptoms not documented"),
-        (not payload.vitals, "Vitals not documented"),
-        (not payload.examination_findings, "Physical examination findings not documented"),
-        (not payload.allergies, "Allergies not mentioned or asked"),
-        (not payload.assessment, "Clinical assessment not explicitly documented"),
-        (not payload.plan and not payload.medication_instructions, "Treatment plan not explicitly documented"),
-        (not payload.follow_up, "Follow-up instructions not stated"),
-    ]
-    for condition, label in checks:
-        if condition:
-            _append_unique(missing, label)
+    has_pertinent_negatives = any(
+        obs.lower().startswith("pertinent negative:") for obs in payload.other_observations
+    )
+
+    if not payload.chief_complaint and not payload.symptoms and not has_pertinent_negatives:
+        _append_unique(missing, "Chief complaint or symptoms not documented")
+    if not payload.vitals:
+        _append_unique(missing, "Vitals not documented")
+    if not payload.examination_findings:
+        _append_unique(missing, "Physical examination findings not documented")
+
+    if not payload.allergies:
+        if allergies_unconfirmed or allergies_asked:
+            _append_unique(
+                missing,
+                "Allergy status unconfirmed (asked during consultation, no confirmed answer)",
+            )
+        else:
+            _append_unique(missing, "Allergies not mentioned or asked")
+
+    if not payload.assessment:
+        _append_unique(missing, "Clinical assessment not explicitly documented")
+    if not payload.plan and not payload.medication_instructions:
+        _append_unique(missing, "Treatment plan not explicitly documented")
+    if not payload.follow_up:
+        _append_unique(missing, "Follow-up instructions not stated")
 
     if not has_explicit_speakers and (payload.symptoms or payload.assessment or payload.plan):
         _append_unique(
@@ -578,13 +612,32 @@ def extract_with_rules(transcript_text: str) -> ClinicalExtractionPayload:
     follow_up_parts: list[str] = []
     evidence_quotes: dict[str, str] = {}
     uncertain_segments: list[Segment] = []
+    allergies_asked = False
+    allergies_unconfirmed = False
+    pending_allergy_question = False
 
     for seg in segments:
         if seg.is_uncertain:
             uncertain_segments.append(seg)
 
         _extract_vitals(seg.text, vitals, evidence_quotes)
-        _extract_allergies(seg.text, allergies, evidence_quotes, seg.speaker)
+        asked_here, unconfirmed_here = _extract_allergies(seg.text, allergies, evidence_quotes, seg.speaker)
+        if asked_here:
+            allergies_asked = True
+        if unconfirmed_here:
+            allergies_unconfirmed = True
+
+        # Handle patient replying "I'm not sure" / "don't know" right after doctor asked about allergies
+        if pending_allergy_question and seg.speaker == "patient" and not allergies:
+            if re.search(r"\b(?:not\s+sure|unsure|don'?t\s+know|no\s+idea|maybe)\b", seg.text, re.IGNORECASE):
+                allergies_unconfirmed = True
+                _record_evidence(evidence_quotes, "allergies", seg.text)
+            pending_allergy_question = False
+        elif asked_here and seg.speaker == "doctor" and seg.text.strip().endswith("?"):
+            pending_allergy_question = True
+        else:
+            pending_allergy_question = False
+
         _extract_symptoms_and_negatives(seg, symptoms, other_observations, evidence_quotes)
         _extract_history(seg, medical_history, lifestyle_info, evidence_quotes)
 
@@ -641,6 +694,10 @@ def extract_with_rules(transcript_text: str) -> ClinicalExtractionPayload:
         evidence_quotes=evidence_quotes,
     )
     payload.missing_information = _compute_missing_and_ambiguities(
-        payload, has_explicit_speakers=has_explicit_speakers, uncertain_segments=uncertain_segments
+        payload,
+        has_explicit_speakers=has_explicit_speakers,
+        uncertain_segments=uncertain_segments,
+        allergies_asked=allergies_asked,
+        allergies_unconfirmed=allergies_unconfirmed,
     )
     return payload

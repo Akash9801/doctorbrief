@@ -110,9 +110,9 @@ def test_soap_generation_marks_missing_as_not_documented():
 
     assert soap.is_mock is False
     assert "Headache" in soap.draft.subjective
-    assert soap.draft.objective == "Not documented"
-    assert soap.draft.assessment == "Not documented"
-    assert soap.draft.plan == "Not documented"
+    assert soap.draft.objective == "Not documented in the consultation transcript."
+    assert soap.draft.assessment == "Not documented in the consultation transcript."
+    assert soap.draft.plan == "Not documented in the consultation transcript."
 
 
 def test_audio_validation_errors_and_whisper_failures(client: TestClient, monkeypatch):
@@ -272,3 +272,173 @@ def test_real_faster_whisper_silence_and_cleanup():
     except Exception as exc:
         # On pure silence, Whisper raises AIServiceError(422) for no usable speech
         assert getattr(exc, "status_code", None) in (422, 503)
+
+
+def test_case_a_complete_consultation_extraction_and_soap():
+    transcript = (
+        "Doctor: Good morning. What brings you here today?\n"
+        "Patient: I've had a headache, mild fever, and body pain for two days. No cough or breathing difficulty.\n"
+        "Doctor: Do you have any known allergies?\n"
+        "Patient: No known drug allergies.\n"
+        "Doctor: Your temperature is 38 degrees Celsius, blood pressure is 120 over 80, pulse is 88, and oxygen saturation is 98 percent.\n"
+        "Doctor: On examination, you have a mild fever, but no other significant findings.\n"
+        "Doctor: My assessment is a likely viral febrile illness. Take paracetamol 500 mg as needed for fever, drink plenty of fluids, and rest. Follow up in three days if symptoms persist. Seek urgent care if you develop breathing difficulty or worsening symptoms."
+    )
+    ext = extract_with_rules(transcript)
+
+    assert "Headache" in ext.symptoms
+    assert "Mild fever" in ext.symptoms
+    assert any("body pain" in s.lower() for s in ext.symptoms)
+    assert ext.symptom_duration is not None and "two days" in ext.symptom_duration.lower()
+
+    neg_text = " ".join(ext.other_observations).lower()
+    assert "no cough" in neg_text
+    assert "no shortness of breath" in neg_text
+
+    assert any("no known allergies" in a.lower() for a in ext.allergies)
+    assert ext.vitals["Temperature"] == "38 C"
+    assert ext.vitals["BP"] == "120/80 mmHg"
+    assert ext.vitals["Heart Rate"] == "88 bpm"
+    assert ext.vitals["SpO2"] == "98%"
+    assert any("mild fever" in e.lower() for e in ext.examination_findings)
+    assert any("likely" in a.lower() and "viral febrile illness" in a.lower() for a in ext.assessment)
+    assert any("paracetamol 500 mg" in m.lower() for m in ext.medication_instructions)
+    assert ext.follow_up is not None and "three days" in ext.follow_up.lower()
+    assert "urgent care" in ext.follow_up.lower()
+    assert ext.missing_information == []
+
+    soap = generate_soap_note_draft(transcript, ext)
+    assert "Headache" in soap.draft.subjective
+    assert "120/80 mmHg" in soap.draft.objective
+    assert "likely" in soap.draft.assessment.lower()
+    assert "paracetamol 500 mg" in soap.draft.plan.lower()
+
+
+def test_case_b_incomplete_consultation_unconfirmed_allergies():
+    transcript = (
+        "Patient: I've had stomach pain since yesterday.\n"
+        "Doctor: Do you have any allergies?\n"
+        "Patient: I'm not sure."
+    )
+    ext = extract_with_rules(transcript)
+
+    assert "Abdominal pain" in ext.symptoms
+    assert ext.symptom_duration is not None and "since yesterday" in ext.symptom_duration.lower()
+    assert ext.allergies == []
+    assert any("allergy status unconfirmed" in m.lower() for m in ext.missing_information)
+    assert not any("allergies not mentioned or asked" in m.lower() for m in ext.missing_information)
+    assert ext.assessment == []
+    assert ext.vitals == {}
+
+    soap = generate_soap_note_draft(transcript, ext)
+    assert "Abdominal pain" in soap.draft.subjective
+    assert "Unconfirmed" in soap.draft.subjective
+    assert soap.draft.objective == "Not documented in the consultation transcript."
+    assert soap.draft.assessment == "Not documented in the consultation transcript."
+    assert soap.draft.plan == "Not documented in the consultation transcript."
+
+
+def test_case_c_explicit_negative_findings():
+    transcript = (
+        "Patient: I have no fever, cough, or chest pain.\n"
+        "Doctor: The patient has no known drug allergies."
+    )
+    ext = extract_with_rules(transcript)
+
+    assert ext.symptoms == []
+    neg_text = " ".join(ext.other_observations).lower()
+    assert "no fever" in neg_text
+    assert "no cough" in neg_text
+    assert "no chest pain" in neg_text
+    assert any("no known allergies" in a.lower() for a in ext.allergies)
+    assert not any("chief complaint or symptoms not documented" in m.lower() for m in ext.missing_information)
+    assert not any("allerg" in m.lower() for m in ext.missing_information)
+
+
+def test_case_d_edited_transcript_refreshes_stale_extraction_and_soap(client: TestClient):
+    doc = register_and_login(client, email="edited_soap@clinic.in")
+    patient = _create_patient(client, doc["headers"])
+    cid = client.post(
+        "/api/consultations",
+        headers=doc["headers"],
+        json={"patient_id": patient["id"], "consent_status": "GRANTED"},
+    ).json()["id"]
+
+    seg = MagicMock(text="Patient: I have had headaches for two days.")
+    info = MagicMock(language="en")
+    fake_model = MagicMock()
+    fake_model.transcribe.return_value = ([seg], info)
+
+    with patch("app.ai.client._get_whisper_model", return_value=fake_model):
+        t_resp = client.post(
+            f"/api/consultations/{cid}/transcribe",
+            headers=doc["headers"],
+            files={"file": ("visit.webm", b"webm-audio-bytes", "audio/webm")},
+        )
+    assert t_resp.status_code == 200
+
+    # Initial extraction + SOAP
+    ex1 = client.post(f"/api/consultations/{cid}/extract", headers=doc["headers"]).json()
+    assert any("vitals not documented" in m.lower() for m in ex1["missing_information"])
+    note1 = client.post(f"/api/consultations/{cid}/generate-note", headers=doc["headers"]).json()
+    assert note1["objective"] == "Not documented in the consultation transcript."
+
+    # Edit transcript to add vitals and treatment
+    updated_text = (
+        "Patient: I have had headaches for two days. No known drug allergies.\n"
+        "Doctor: BP 120/80 mmHg, pulse 76. Plan: Paracetamol 500 mg SOS."
+    )
+    patch_resp = client.patch(
+        f"/api/consultations/{cid}/transcript",
+        headers=doc["headers"],
+        json={"edited_text": updated_text},
+    )
+    assert patch_resp.status_code == 200
+
+    # Generate SOAP again -> must detect stale extraction, re-extract, and reflect new data
+    note2 = client.post(f"/api/consultations/{cid}/generate-note", headers=doc["headers"]).json()
+    assert note2["version"] == 2
+    assert note2["status"] == "DRAFT"
+    assert "120/80 mmHg" in note2["objective"]
+    assert "Paracetamol 500 mg SOS" in note2["plan"]
+
+    # Verify stored extraction was also updated and stale warnings removed
+    detail = client.get(f"/api/consultations/{cid}", headers=doc["headers"]).json()
+    missing_after = [m.lower() for m in detail["extraction"]["missing_information"]]
+    assert "vitals not documented" not in missing_after
+    assert "allergies not mentioned or asked" not in missing_after
+
+
+def test_case_e_minimal_transcript_does_not_crash():
+    transcript = "Patient: Hello, doctor."
+    ext = extract_with_rules(transcript)
+
+    assert ext.symptoms == []
+    assert ext.vitals == {}
+    assert ext.assessment == []
+    assert len(ext.missing_information) >= 5
+
+    soap = generate_soap_note_draft(transcript, ext)
+    assert soap.draft.subjective == "Not documented in the consultation transcript."
+    assert soap.draft.objective == "Not documented in the consultation transcript."
+    assert soap.draft.assessment == "Not documented in the consultation transcript."
+    assert soap.draft.plan == "Not documented in the consultation transcript."
+
+
+def test_natural_phrasing_variations():
+    for phrase in [
+        "My head has been hurting since yesterday.",
+        "I've had headaches for two days.",
+        "I have a headache that started last night.",
+    ]:
+        ext = extract_with_rules(phrase)
+        assert "Headache" in ext.symptoms, f"Failed for: {phrase}"
+        assert ext.symptom_duration is not None, f"Missing duration for: {phrase}"
+
+    for allergy_phrase in [
+        "No known drug allergies.",
+        "I'm not allergic to any medicines.",
+        "The patient denies any known allergies.",
+    ]:
+        ext = extract_with_rules(allergy_phrase)
+        assert any("no known allergies" in a.lower() for a in ext.allergies), f"Failed for: {allergy_phrase}"

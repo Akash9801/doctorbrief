@@ -4,9 +4,7 @@ import {
   Users,
   Mic,
   History,
-  UserCircle,
   Settings,
-  Stethoscope,
   LogOut,
   X,
 } from "lucide-react";
@@ -23,7 +21,6 @@ const navItems = [
   { to: "/patients", label: "Patients", icon: Users },
   { to: "/consultations/new", label: "New Consultation", icon: Mic },
   { to: "/consultations", label: "Consultation History", icon: History, end: true },
-  { to: "/profile", label: "Doctor Profile", icon: UserCircle },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -47,15 +44,14 @@ export function Sidebar({ open, onClose }: SidebarProps) {
       >
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
           <NavLink to="/" className="flex items-center gap-2.5" onClick={onClose}>
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-white">
-              <Stethoscope className="h-5 w-5" />
-            </div>
+            <img
+              src="/logo.png"
+              alt="DoctorBrief"
+              className="h-9 w-9 rounded-lg object-contain"
+            />
             <div>
               <span className="block text-base font-bold tracking-tight text-slate-900">
                 DoctorBrief
-              </span>
-              <span className="block text-[11px] font-medium text-slate-500">
-                Clinical Documentation
               </span>
             </div>
           </NavLink>
@@ -95,14 +91,25 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         </nav>
 
         <div className="border-t border-slate-200 p-4">
-          <div className="mb-3 rounded-lg bg-slate-50 p-3">
+          <NavLink
+            to="/profile"
+            onClick={onClose}
+            className={({ isActive }) =>
+              cn(
+                "mb-3 block rounded-lg p-3 transition-colors",
+                isActive
+                  ? "bg-primary/10 ring-1 ring-primary/30"
+                  : "bg-slate-50 hover:bg-primary/5"
+              )
+            }
+          >
             <p className="truncate text-sm font-semibold text-slate-900">
               {doctor?.full_name || "Doctor"}
             </p>
             <p className="truncate text-xs text-slate-500">
               {doctor?.clinic_name || doctor?.specialty || doctor?.email}
             </p>
-          </div>
+          </NavLink>
           <button
             type="button"
             onClick={logout}

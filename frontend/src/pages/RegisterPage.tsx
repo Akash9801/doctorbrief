@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Stethoscope, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { ApiError } from "@/services/api";
 import { Button } from "@/components/ui/button";
@@ -64,13 +64,15 @@ export function RegisterPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
+    <div className="flex min-h-screen items-center justify-center bg-white px-4 py-10">
       <div className="w-full max-w-lg space-y-6">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-white shadow-sm">
-            <Stethoscope className="h-6 w-6" />
-          </div>
-          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+          <img
+            src="/logo.png"
+            alt="DoctorBrief"
+            className="h-16 w-16 rounded-xl object-contain"
+          />
+          <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
             Create DoctorBrief Account
           </h1>
           <p className="mt-1 text-sm text-slate-500">

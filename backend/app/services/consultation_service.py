@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import logging
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
@@ -359,6 +361,10 @@ def update_transcript_text(
     return TranscriptResponse.model_validate(consultation.transcript)
 
 
+def _transcript_hash(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
 def run_clinical_extraction(
     db: Session,
     doctor_id: str,
@@ -380,20 +386,28 @@ def run_clinical_extraction(
     try:
         result = extract_clinical_information(text_to_analyze)
     except AIServiceError as exc:
+        logger.warning(
+            "Clinical extraction failed for consultation_id=%s status=%s",
+            consultation.id,
+            exc.status_code,
+        )
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    serialized_payload = result.payload.model_dump()
+    serialized_payload["_transcript_hash"] = _transcript_hash(text_to_analyze)
 
     extraction = consultation.extraction
     if extraction is None:
         extraction = ClinicalExtraction(
             consultation_id=consultation.id,
-            extracted_data=result.payload.model_dump(),
+            extracted_data=serialized_payload,
             missing_information=result.payload.missing_information,
             model_name=result.model_name,
             is_mock=result.is_mock,
         )
         db.add(extraction)
     else:
-        extraction.extracted_data = result.payload.model_dump()
+        extraction.extracted_data = serialized_payload
         extraction.missing_information = result.payload.missing_information
         extraction.model_name = result.model_name
         extraction.is_mock = result.is_mock
@@ -423,23 +437,54 @@ def generate_soap_for_consultation(
     transcript_text = (
         consultation.transcript.edited_text or consultation.transcript.original_text
     ).strip()
+    current_hash = _transcript_hash(transcript_text)
 
-    if consultation.extraction is None:
+    extracted_payload: ClinicalExtractionPayload | None = None
+    if consultation.extraction is not None:
+        stored_data = consultation.extraction.extracted_data or {}
+        stored_hash = stored_data.get("_transcript_hash") if isinstance(stored_data, dict) else None
+        if stored_hash == current_hash:
+            try:
+                extracted_payload = ClinicalExtractionPayload.model_validate(stored_data)
+            except ValidationError:
+                logger.warning(
+                    "Stored extraction failed validation for consultation_id=%s; re-running extraction.",
+                    consultation.id,
+                )
+        else:
+            logger.info(
+                "Stored extraction is stale for consultation_id=%s; re-running extraction.",
+                consultation.id,
+            )
+
+    if extracted_payload is None:
         extraction_resp = run_clinical_extraction(db, doctor_id, consultation_id)
         extracted_payload = ClinicalExtractionPayload.model_validate(extraction_resp.extracted_data)
         consultation = get_owned_consultation(db, doctor_id, consultation_id)
-    else:
-        extracted_payload = ClinicalExtractionPayload.model_validate(
-            consultation.extraction.extracted_data
-        )
 
     try:
         soap_result = generate_soap_note_draft(transcript_text, extracted_payload)
     except AIServiceError as exc:
+        logger.warning(
+            "SOAP note generation failed for consultation_id=%s status=%s",
+            consultation.id,
+            exc.status_code,
+        )
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
-    existing_versions = [n.version for n in consultation.notes]
-    next_version = (max(existing_versions) + 1) if existing_versions else 1
+    notes_sorted = sorted(consultation.notes, key=lambda n: n.version, reverse=True)
+    if notes_sorted:
+        latest = notes_sorted[0]
+        if (
+            latest.status == "DRAFT"
+            and latest.subjective == soap_result.draft.subjective
+            and latest.objective == soap_result.draft.objective
+            and latest.assessment == soap_result.draft.assessment
+            and latest.plan == soap_result.draft.plan
+        ):
+            return ClinicalNoteResponse.model_validate(latest)
+
+    next_version = (notes_sorted[0].version + 1) if notes_sorted else 1
 
     # Never overwrite an already approved note; create a new DRAFT version
     note = ClinicalNote(

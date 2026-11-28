@@ -268,22 +268,37 @@ def extract_clinical_information(transcript_text: str) -> ExtractionResult:
 
 def _build_grounded_soap_fallback(extracted: ClinicalExtractionPayload) -> SoapNoteDraft:
     """Build a deterministic SOAP note strictly from extracted clinical facts."""
+    not_documented = "Not documented in the consultation transcript."
+
+    pertinent_negatives = [
+        obs for obs in extracted.other_observations if obs.lower().startswith("pertinent negative:")
+    ]
+    objective_observations = [
+        obs for obs in extracted.other_observations if not obs.lower().startswith("pertinent negative:")
+    ]
+
     s_parts: list[str] = []
-    s_parts.append(f"Chief Complaint: {extracted.chief_complaint or 'Not documented'}")
+    if extracted.chief_complaint:
+        s_parts.append(f"Chief Complaint: {extracted.chief_complaint}")
     if extracted.symptoms:
         s_parts.append(f"Symptoms: {', '.join(extracted.symptoms)}")
-    else:
-        s_parts.append("Symptoms: Not documented")
-    s_parts.append(f"Duration: {extracted.symptom_duration or 'Not documented'}")
+    if extracted.symptom_duration:
+        s_parts.append(f"Duration: {extracted.symptom_duration}")
     if extracted.symptom_severity:
         s_parts.append(f"Severity: {extracted.symptom_severity}")
+    if pertinent_negatives:
+        cleaned_negs = [
+            obs.split(":", 1)[1].strip() if ":" in obs else obs for obs in pertinent_negatives
+        ]
+        s_parts.append(f"Pertinent Negatives: {'; '.join(cleaned_negs)}")
     if extracted.medical_history:
         s_parts.append(f"Relevant Medical History: {', '.join(extracted.medical_history)}")
     if extracted.medications:
         s_parts.append(f"Current Medications: {', '.join(extracted.medications)}")
-    s_parts.append(
-        f"Allergies: {', '.join(extracted.allergies) if extracted.allergies else 'Not documented'}"
-    )
+    if extracted.allergies:
+        s_parts.append(f"Allergies: {', '.join(extracted.allergies)}")
+    elif any("allergy status unconfirmed" in m.lower() for m in extracted.missing_information):
+        s_parts.append("Allergies: Unconfirmed (patient unsure or no confirmed answer)")
     if extracted.lifestyle_info:
         s_parts.append(f"Lifestyle: {'; '.join(extracted.lifestyle_info)}")
 
@@ -293,8 +308,8 @@ def _build_grounded_soap_fallback(extracted: ClinicalExtractionPayload) -> SoapN
         o_parts.append(f"Vitals: {vitals_str}")
     if extracted.examination_findings:
         o_parts.append(f"Physical Examination: {'; '.join(extracted.examination_findings)}")
-    if extracted.other_observations:
-        o_parts.append(f"Observations: {'; '.join(extracted.other_observations)}")
+    if objective_observations:
+        o_parts.append(f"Observations: {'; '.join(objective_observations)}")
 
     a_parts: list[str] = []
     if extracted.assessment:
@@ -305,18 +320,20 @@ def _build_grounded_soap_fallback(extracted: ClinicalExtractionPayload) -> SoapN
     p_parts: list[str] = []
     if extracted.medication_instructions:
         p_parts.append(f"Medications Discussed: {'; '.join(extracted.medication_instructions)}")
-    if extracted.plan:
-        p_parts.append(f"Care Plan: {'; '.join(extracted.plan)}")
+    med_lower = {m.lower() for m in extracted.medication_instructions}
+    unique_plan = [p for p in extracted.plan if p.lower() not in med_lower]
+    if unique_plan:
+        p_parts.append(f"Care Plan: {'; '.join(unique_plan)}")
     if extracted.investigations:
         p_parts.append(f"Investigations: {', '.join(extracted.investigations)}")
     if extracted.follow_up:
-        p_parts.append(f"Follow-up: {extracted.follow_up}")
+        p_parts.append(f"Follow-up & Precautions: {extracted.follow_up}")
 
     return SoapNoteDraft(
-        subjective="\n".join(s_parts) if any([extracted.chief_complaint, extracted.symptoms, extracted.medical_history, extracted.medications, extracted.allergies]) else "Not documented",
-        objective="\n".join(o_parts) if o_parts else "Not documented",
-        assessment="\n".join(a_parts) if a_parts else "Not documented",
-        plan="\n".join(p_parts) if p_parts else "Not documented",
+        subjective="\n".join(s_parts) if s_parts else not_documented,
+        objective="\n".join(o_parts) if o_parts else not_documented,
+        assessment="\n".join(a_parts) if a_parts else not_documented,
+        plan="\n".join(p_parts) if p_parts else not_documented,
     )
 
 

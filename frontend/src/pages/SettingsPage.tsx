@@ -58,16 +58,12 @@ export function SettingsPage() {
             <span>Audio & Transcription Mode</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3 text-sm text-slate-700">
-          <p>
-            Audio is captured locally in the browser using WebM/Opus (or browser-supported format)
-            and uploaded upon stopping recording to the backend transcription service powered by{" "}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">gpt-transcribe</code>.
-          </p>
+        <CardContent className="text-sm text-slate-700">
           <Alert variant="default" title="Prototype Notice">
             <div className="flex items-start gap-2">
-              <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" />
+              <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <span>
+                Audio and transcription functionality is currently in the prototype stage.
                 DoctorBrief is a clinical documentation assistant prototype, not a diagnostic
                 system, autonomous prescriber, or certified medical device.
               </span>

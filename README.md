@@ -247,6 +247,36 @@ git clone https://github.com/Akash9801/doctorbrief.git
 cd doctorbrief
 ```
 
+### Run the complete application with Docker Compose
+
+To start the database, API, and production-built React frontend together, run this from the repository root:
+
+```bash
+docker compose up --build
+```
+
+Once the containers are ready, open:
+
+- **DoctorBrief web app:** http://localhost:3000
+- **Backend API:** http://localhost:8000
+- **Swagger UI:** http://localhost:8000/docs
+
+The frontend is served by Nginx and uses the browser-accessible API URL `http://localhost:8000` by default. The Compose setup does not require a local `.env` file; defaults are provided for local evaluation. The first backend startup may take longer because faster-whisper downloads its selected model if it is not already cached.
+
+To stop the application:
+
+```bash
+docker compose down
+```
+
+To stop it and remove the local PostgreSQL volume as well:
+
+```bash
+docker compose down -v
+```
+
+The latter command permanently deletes the database data stored in the Compose volume.
+
 ### 2. Start PostgreSQL
 
 The root Compose file defines PostgreSQL, backend, and persistent database storage. To start only the database while running the application processes locally:

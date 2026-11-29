@@ -499,39 +499,6 @@ npm run build
 - `npm test` runs the Vitest suite.
 - `npm run build` runs TypeScript project builds and creates the Vite production bundle.
 
-## Deployment
-
-Deployment configuration is present for Render and Vercel.
-
-### Backend — Render
-
-The root `render.yaml` defines:
-
-- A Python web service rooted at `backend/`.
-- Dependency installation with `pip install -r requirements.txt`.
-- Startup with Alembic migrations followed by Uvicorn.
-- A managed PostgreSQL database.
-- A `/health` health-check endpoint.
-- faster-whisper environment settings.
-
-To deploy:
-
-1. Connect the GitHub repository to Render and use the checked-in Blueprint configuration.
-2. Verify the managed database is provisioned.
-3. Set `CORS_ORIGINS` to the deployed frontend origin(s).
-4. Use a strong secret for `SECRET_KEY` (the Blueprint is configured to generate one).
-5. Choose a model size and instance with enough RAM/CPU for local faster-whisper inference.
-6. Review logs after the first deployment; first model initialization may involve model download and loading.
-
-### Frontend — Vercel
-
-The frontend has a `vercel.json` for client-side routing rewrites.
-
-1. Import the repository into Vercel.
-2. Set the project root directory to `frontend`.
-3. Use `npm install` as the install step and `npm run build` as the build command.
-4. Set the output directory to `dist`.
-5. Set `VITE_API_BASE_URL` to the deployed backend URL.
 
 ## Security and privacy considerations
 

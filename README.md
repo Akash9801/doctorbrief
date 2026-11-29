@@ -257,11 +257,11 @@ docker compose up --build
 
 Once the containers are ready, open:
 
-- **DoctorBrief web app:** http://localhost:3000
-- **Backend API:** http://localhost:8000
-- **Swagger UI:** http://localhost:8000/docs
+- **DoctorBrief web app:** http://localhost:5173
+- **Backend API:** http://localhost:8001
+- **Swagger UI:** http://localhost:8001/docs
 
-The frontend is served by Nginx and uses the browser-accessible API URL `http://localhost:8000` by default. The Compose setup does not require a local `.env` file; defaults are provided for local evaluation. The first backend startup may take longer because faster-whisper downloads its selected model if it is not already cached.
+The frontend is served by Nginx and uses the browser-accessible API URL `http://localhost:8001` by default. The Compose setup does not require a local `.env` file; defaults are provided for local evaluation. The first backend startup may take longer because faster-whisper downloads its selected model if it is not already cached.
 
 To stop the application:
 
@@ -324,14 +324,14 @@ Run database migrations and start the API:
 
 ```bash
 alembic upgrade head
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
 ```
 
-The API is available at `http://localhost:8000`. Interactive API documentation is available at:
+The API is available at `http://localhost:8001`. Interactive API documentation is available at:
 
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-- Health check: `http://localhost:8000/health`
+- Swagger UI: `http://localhost:8001/docs`
+- ReDoc: `http://localhost:8001/redoc`
+- Health check: `http://localhost:8001/health`
 
 ### 4. Configure and run the frontend
 
@@ -345,7 +345,7 @@ npm install
 Copy `.env.example` to `.env` and set the backend URL:
 
 ```env
-VITE_API_BASE_URL=http://localhost:8000
+VITE_API_BASE_URL=http://localhost:8001
 ```
 
 Start the Vite development server:
@@ -399,7 +399,7 @@ The configuration still contains optional legacy `OPENAI_API_KEY` and `GROQ_API_
 
 | Variable | Purpose | Local value |
 |---|---|---|
-| `VITE_API_BASE_URL` | Base URL for the FastAPI backend | `http://localhost:8000` |
+| `VITE_API_BASE_URL` | Base URL for the FastAPI backend | `http://localhost:8001` |
 
 ## Running the application
 
@@ -415,7 +415,7 @@ Alternatively, run the full stack through Docker Compose:
 docker compose up --build
 ```
 
-This starts PostgreSQL and the backend service. The frontend remains a separate Vite/Vercel application in the current Compose configuration.
+This starts PostgreSQL, the backend API, and the production-built frontend.
 
 ## API overview
 
